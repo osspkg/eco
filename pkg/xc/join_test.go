@@ -89,16 +89,16 @@ func TestUnit_JoinValue(t *testing.T) {
 		t.Fatalf("xc.Join returned nil")
 	}
 
-	if v, ok := Get[int](c, "a"); !ok || v != 123 {
+	if v, ok := Get[string, int](c, "a"); !ok || v != 123 {
 		t.Fatalf("<-c.Value() should have value")
 	}
-	if v, ok := Get[int](c, "b"); !ok || v != 321 {
+	if v, ok := Get[string, int](c, "b"); !ok || v != 321 {
 		t.Fatalf("<-c.Value() should have value")
 	}
-	if _, ok := Get[int](c, "c"); ok {
+	if _, ok := Get[string, int](c, "c"); ok {
 		t.Fatalf("<-c.Value() should have not value")
 	}
-	if _, ok := Get[string](c, "a"); ok {
+	if _, ok := Get[string, string](c, "a"); ok {
 		t.Fatalf("<-c.Value() should have not value")
 	}
 }

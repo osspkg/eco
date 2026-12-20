@@ -7,137 +7,159 @@ package console
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
-	"text/template"
 )
 
-var helpTemplate = `{{if len .Description | ne 0}}NAME
-	{{.Name}} - {{.Description}}
-{{end}}SYNOPSIS
-	{{.Name}} {{.Curr}} {{.Args}}
-{{if len .CurrDesc | ne 0}}DESCRIPTION
-	{{.CurrDesc}}
-{{end}}{{if len .Flags | ne 0}}ARGUMENTS
-{{range $ex := .Flags}}	{{$ex}}
-{{end}}{{end}}{{if len .Next | ne 0}}COMMANDS
-{{range $ex := .Next}}	{{$ex}}
-{{end}}{{end}}
-`
-
-type helpModel struct {
-	Name        string
-	Description string
-	ShowCommand bool
-
-	Args  string
-	Flags []string
-
-	Curr     string
-	CurrDesc string
-	Next     []string
+func helpView(tool string, desc string, c CommandGetter, global []CommandGetter, args []string) {
+	if _, err := io.WriteString(os.Stdout, renderHelp(tool, desc, c, global, args)); err != nil {
+		Fatalf("%s", err.Error())
+	}
+	os.Exit(0)
 }
 
-func helpView(tool string, desc string, c CommandGetter, global []CommandGetter, args []string) {
-	model := &helpModel{
-		ShowCommand: c != nil,
-		Name:        tool,
-		Description: desc,
+func renderHelp(tool string, desc string, c CommandGetter, global []CommandGetter, args []string) string {
+	var b strings.Builder
 
-		Curr: strings.Join(args, " ") + " " + c.Name(),
-		CurrDesc: func() string {
-			if c == nil {
-				return ""
-			}
-			return c.Description()
-		}(),
-		Next: func() (out []string) {
-			if c == nil {
-				return
-			}
-			var chars int
-			next := c.List()
-			for _, v := range next {
-				if chars < len(v.Name()) {
-					chars = len(v.Name())
-				}
-			}
-			sort.Slice(next, func(i, j int) bool {
-				return next[i].Name() < next[j].Name()
-			})
-			chars += 3
-			for _, v := range next {
-				out = append(out,
-					v.Name()+
-						strings.Repeat(" ", chars-len(v.Name()))+
-						v.Description())
-			}
-
+	writeSection := func(title, body string) {
+		if body == "" {
 			return
-		}(),
+		}
+		b.WriteString(title)
+		b.WriteByte('\n')
+		b.WriteString(body)
+		if !strings.HasSuffix(body, "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteByte('\n')
+	}
+
+	writeSection("NAME", fmt.Sprintf("    %s - %s\n", tool, desc))
+
+	var commandDesc string
+	if c != nil {
+		commandDesc = c.Description()
+	}
+
+	usage := []string{tool}
+	usage = append(usage, args...)
+	if c != nil && (len(c.Flags().Names()) > 0 || len(global) > 0) {
+		usage = append(usage, "[flags]")
+	}
+	if c != nil && len(c.List()) > 0 {
+		usage = append(usage, "<command>")
+	}
+	writeSection("SYNOPSIS", "    "+strings.Join(usage, " ")+"\n")
+
+	if commandDesc != "" {
+		writeSection("DESCRIPTION", "    "+commandDesc+"\n")
 	}
 
 	if c != nil {
-		model.Args = "[arg]"
-		model.Flags = func() (out []string) {
-			chars := 0
-			for _, all := range append([]CommandGetter{c}, global...) {
-				all.Flags().Info(func(_ bool, name string, _ interface{}, _ string) {
-					length := len(name)
-					if length > 2 {
-						length += 2
-					} else {
-						length++
-					}
-					if length > chars {
-						chars = length
-					}
-				})
-			}
-			chars += 2
-			for _, gc := range global {
-				gc.Flags().Info(func(req bool, name string, value interface{}, usage string) {
-					defaultValue, i := "", 1
-					if !req {
-						defaultValue = fmt.Sprintf("(default: %+v)", value)
-					}
-					if len(name) > 1 {
-						i = 2
-					}
-					out = append(out, fmt.Sprintf(
-						"%s%s%s    %s %s [GLOBAL]",
-						strings.Repeat("-", i),
-						name,
-						strings.Repeat(" ", chars-len(name)-i),
-						usage,
-						defaultValue,
-					))
-				})
-			}
-			c.Flags().Info(func(req bool, name string, value interface{}, usage string) {
-				defaultValue, i := "", 1
-				if !req {
-					defaultValue = fmt.Sprintf("(default: %+v)", value)
-				}
-				if len(name) > 1 {
-					i = 2
-				}
-				out = append(out, fmt.Sprintf(
-					"%s%s%s    %s %s",
-					strings.Repeat("-", i),
-					name,
-					strings.Repeat(" ", chars-len(name)-i),
-					usage,
-					defaultValue,
-				))
-			})
-			return out
-		}()
+		writeSection("FLAGS", formatFlags(c, global))
 	}
 
-	if err := template.Must(template.New("").Parse(helpTemplate)).Execute(os.Stdout, model); err != nil {
-		Fatalf(err.Error())
+	if c != nil {
+		writeSection("COMMANDS", formatCommands(c.List()))
 	}
-	os.Exit(0)
+
+	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+func formatCommands(commands []CommandGetter) string {
+	if len(commands) == 0 {
+		return ""
+	}
+
+	sorted := append([]CommandGetter(nil), commands...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].Name() < sorted[j].Name()
+	})
+
+	width := 0
+	for _, cmd := range sorted {
+		if n := len(cmd.Name()); n > width {
+			width = n
+		}
+	}
+
+	var b strings.Builder
+	for _, cmd := range sorted {
+		b.WriteString("    ")
+		b.WriteString(cmd.Name())
+		if desc := cmd.Description(); desc != "" {
+			b.WriteString(strings.Repeat(" ", width-len(cmd.Name())+2))
+			b.WriteString(desc)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func formatFlags(c CommandGetter, global []CommandGetter) string {
+	type flagLine struct {
+		prefix string
+		name   string
+		usage  string
+	}
+
+	var all, cmdFlags, globalFlags []flagLine
+
+	collect := func(flags FlagsGetter, target *[]flagLine) {
+		flags.Info(func(req bool, name string, value interface{}, usage string) {
+			dashes := 1
+			if len(name) > 1 {
+				dashes = 2
+			}
+			defaultValue := ""
+			if !req {
+				defaultValue = fmt.Sprintf(" (default: %+v)", value)
+			}
+			line := flagLine{
+				prefix: strings.Repeat("-", dashes),
+				name:   name,
+				usage:  strings.TrimSpace(usage + defaultValue),
+			}
+			*target = append(*target, line)
+			all = append(all, line)
+		})
+	}
+
+	for _, gc := range global {
+		collect(gc.Flags(), &globalFlags)
+	}
+	collect(c.Flags(), &cmdFlags)
+
+	width := 0
+	for _, item := range all {
+		if n := len(item.prefix) + len(item.name); n > width {
+			width = n
+		}
+	}
+
+	var b strings.Builder
+	write := func(lines []flagLine, suffix string) {
+		for _, item := range lines {
+			flagName := item.prefix + item.name
+			b.WriteString("    ")
+			b.WriteString(flagName)
+			if item.usage != "" || suffix != "" {
+				b.WriteString(strings.Repeat(" ", width-len(flagName)+2))
+				b.WriteString(item.usage)
+				if suffix != "" {
+					if item.usage != "" {
+						b.WriteByte(' ')
+					}
+					b.WriteString(suffix)
+				}
+			}
+			b.WriteByte('\n')
+		}
+	}
+
+	write(globalFlags, "[GLOBAL]")
+	write(cmdFlags, "")
+	return b.String()
 }

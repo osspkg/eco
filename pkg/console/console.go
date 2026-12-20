@@ -6,10 +6,8 @@
 package console
 
 import (
-	"fmt"
 	"os"
 	"reflect"
-	"strings"
 )
 
 const helpArg = "help"
@@ -66,7 +64,7 @@ func (c *Console) Exec() {
 		return
 	}
 
-	args := NewArgs().Parse(os.Args[1:])
+	args := NewArgs().Parse(os.Args[1:], c.boolFlags()...)
 	cmd, cur, help := c.build(args)
 
 	if help {
@@ -74,95 +72,60 @@ func (c *Console) Exec() {
 		return
 	}
 
+	allowed := c.allowedFlags(cmd)
+	rest := args.Next()[len(cur):]
+
 	for _, gc := range c.global {
-		c.run(gc, args.Next()[len(cur):], args)
+		c.run(gc, rest, args, allowed)
 	}
 
-	c.run(cmd, args.Next()[len(cur):], args)
+	c.run(cmd, rest, args, allowed)
 }
 
-// complete writes candidates for shell completion. The protocol is intended
-// for shell scripts and uses one candidate per line: value<TAB>description.
-func (c *Console) complete(args []string) {
-	prefix := ""
-	if len(args) > 0 {
-		prefix = args[len(args)-1]
-	}
-	command := c.root
-	for _, arg := range args {
-		if arg == prefix || strings.HasPrefix(arg, "-") {
-			break
-		}
-		if next := command.Next(arg); next != nil {
-			command = next
-		} else {
-			break
+func (c *Console) boolFlags() []string {
+	kinds := c.flagKinds()
+	names := make([]string, 0, len(kinds))
+	for name, isBool := range kinds {
+		if isBool {
+			names = append(names, name)
 		}
 	}
-	if strings.HasPrefix(prefix, "-") || (len(args) > 0 && command != c.root) {
-		for _, global := range c.global {
-			for _, name := range global.Flags().Names() {
-				candidate := "--" + name
-				if strings.HasPrefix(candidate, prefix) {
-					fmt.Printf("%s\tglobal flag\n", candidate)
-				}
-			}
+	return names
+}
+
+func (c *Console) allowedFlags(command CommandGetter) map[string]struct{} {
+	allowed := make(map[string]struct{})
+	for _, gc := range c.global {
+		for _, name := range gc.Flags().Names() {
+			allowed[name] = struct{}{}
 		}
+	}
+	if command != nil {
 		for _, name := range command.Flags().Names() {
-			candidate := "--" + name
-			if strings.HasPrefix(candidate, prefix) {
-				fmt.Printf("%s\tflag\n", candidate)
-			}
-		}
-		return
-	}
-	for _, item := range command.List() {
-		if strings.HasPrefix(item.Name(), prefix) {
-			fmt.Printf("%s\t%s\n", item.Name(), item.Description())
+			allowed[name] = struct{}{}
 		}
 	}
+	return allowed
 }
 
 func (c *Console) build(args *Args) (CommandGetter, []string, bool) {
-	var (
-		i   int
-		cmd string
+	words := args.Next()
+	command := c.root
+	matched := 0
 
-		command CommandGetter
-		cur     []string
-		help    bool
-	)
-	for i, cmd = range args.Next() {
-		if i == 0 {
-			if nc := c.root.Next(cmd); nc != nil {
-				command = nc
-				continue
-			}
-			command = c.root
-			break
-		} else {
-			if nc := command.Next(cmd); nc != nil {
-				command = nc
-				continue
-			}
+	for matched < len(words) {
+		next := command.Next(words[matched])
+		if next == nil {
 			break
 		}
+		command = next
+		matched++
 	}
 
-	if len(args.Next()) > 0 {
-		cur = args.Next()[:i]
-	} else {
-		command = c.root
-	}
-
-	if args.Has(helpArg) {
-		help = true
-	}
-
-	return command, cur, help
+	return command, words[:matched], args.Has(helpArg)
 }
 
-func (c *Console) run(command CommandGetter, a []string, args *Args) {
+func (c *Console) run(command CommandGetter, a []string, args *Args, allowed map[string]struct{}) {
 	rv := make([]reflect.Value, 0)
 
 	if command == nil || command.Call() == nil {
@@ -171,7 +134,7 @@ func (c *Console) run(command CommandGetter, a []string, args *Args) {
 
 	callRef := reflect.ValueOf(command.Call())
 
-	if callRef.Type().NumIn() > 0 && callRef.Type().In(0).String() == "[]string" {
+	if callRef.Type().NumIn() > 0 && callRef.Type().In(0) == reflect.TypeOf([]string{}) {
 		val, err := command.ArgCall(a)
 		if err != nil {
 			Fatalf("command [%s] validate arguments: %s", command.Name(), err.Error())
@@ -179,7 +142,7 @@ func (c *Console) run(command CommandGetter, a []string, args *Args) {
 		rv = append(rv, reflect.ValueOf(val))
 	}
 
-	err := command.Flags().Call(args, func(i interface{}) {
+	err := callFlags(command.Flags(), args, allowed, func(i interface{}) {
 		rv = append(rv, reflect.ValueOf(i))
 	})
 	if err != nil {
@@ -191,4 +154,11 @@ func (c *Console) run(command CommandGetter, a []string, args *Args) {
 	}
 
 	callRef.Call(rv)
+}
+
+func callFlags(getter FlagsGetter, args *Args, allowed map[string]struct{}, cb func(interface{})) error {
+	if flags, ok := getter.(*Flags); ok {
+		return flags.callWith(args, allowed, cb)
+	}
+	return getter.Call(args, cb)
 }

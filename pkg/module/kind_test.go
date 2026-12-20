@@ -9,21 +9,23 @@ import (
 	"testing"
 
 	"go.osspkg.com/casecheck"
+
+	"go.osspkg.com/eco/pkg/module"
 )
 
 func TestKinds_Inject(t *testing.T) {
-	k := plugin.Kinds{}
+	k := module.Kinds{}
 	casecheck.Equal(t, 0, len(k))
 
 	k = k.Inject(0)
 	casecheck.Equal(t, 1, len(k))
 
-	k = k.Inject(plugin.Kind{})
+	k = k.Inject(module.Kind{})
 	casecheck.Equal(t, 2, len(k))
 
-	k = k.Inject(plugin.Kinds{}.Inject(0))
+	k = k.Inject(module.Kinds{}.Inject(0))
 	casecheck.Equal(t, 3, len(k))
 
-	k = k.Inject(plugin.Inject(1))
+	k = k.Inject(module.Inject(1))
 	casecheck.Equal(t, 4, len(k))
 }

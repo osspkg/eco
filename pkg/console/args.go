@@ -5,7 +5,10 @@
 
 package console
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type (
 	// ValidFunc validate argument interface
@@ -60,9 +63,10 @@ func (a *Args) Has(name string) bool {
 }
 
 func (a *Args) Get(name string) *string {
-	for _, v := range a.list {
-		if v.Key == name {
-			return &v.Value
+	for i := range a.list {
+		if a.list[i].Key == name {
+			value := a.list[i].Value
+			return &value
 		}
 	}
 	return nil
@@ -72,38 +76,60 @@ func (a *Args) Next() []string {
 	return a.next
 }
 
-func (a *Args) Parse(list []string) *Args {
+// Parse parses command line arguments. Flag names passed as boolFlags are
+// treated as boolean switches: they do not consume the following argument and
+// `--flag` without a value is stored as an empty value.
+func (a *Args) Parse(list []string, boolFlags ...string) *Args {
+	bools := make(map[string]struct{}, len(boolFlags))
+	for _, name := range boolFlags {
+		bools[name] = struct{}{}
+	}
+
 	for i := 0; i < len(list); i++ {
-		// args
-		if strings.HasPrefix(list[i], "-") {
-			arg := Arg{}
-			v := strings.TrimLeft(list[i], "-")
-			vs := strings.SplitN(v, "=", 2)
-			switch len(vs) {
-			case 2:
-				arg.Key, arg.Value = vs[0], vs[1]
-				a.list = append(a.list, arg)
-				continue
-			}
+		token := list[i]
 
-			if i+1 < len(list) && !strings.HasPrefix(list[i+1], "-") {
-				arg.Key, arg.Value = vs[0], list[i+1]
-				a.list = append(a.list, arg)
-				i++
-				continue
-			}
+		if token == "--" {
+			a.next = append(a.next, list[i+1:]...)
+			break
+		}
 
-			arg.Key = vs[0]
-			if i+1 < len(list) && !strings.HasPrefix(list[i+1], "-") {
-				arg.Value = list[i+1]
-				i++
-			}
+		if !isFlagToken(token) {
+			a.next = append(a.next, token)
+			continue
+		}
+
+		v := strings.TrimPrefix(token, "-")
+		if strings.HasPrefix(v, "-") {
+			v = v[1:]
+		}
+
+		vs := strings.SplitN(v, "=", 2)
+		arg := Arg{Key: vs[0]}
+
+		if len(vs) == 2 {
+			arg.Value = vs[1]
 			a.list = append(a.list, arg)
 			continue
 		}
-		// commands
-		a.next = append(a.next, list[i])
+
+		_, isBool := bools[arg.Key]
+		if !isBool && i+1 < len(list) && !isFlagToken(list[i+1]) {
+			arg.Value = list[i+1]
+			i++
+		}
+
+		a.list = append(a.list, arg)
 	}
 
 	return a
+}
+
+func isFlagToken(token string) bool {
+	if len(token) < 2 || token[0] != '-' {
+		return false
+	}
+	if _, err := strconv.ParseFloat(token, 64); err == nil {
+		return false
+	}
+	return true
 }

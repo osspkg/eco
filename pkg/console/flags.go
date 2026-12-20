@@ -72,13 +72,17 @@ func (f *Flags) Info(cb func(req bool, name string, v interface{}, usage string)
 }
 
 func (f *Flags) Call(g ArgGetter, cb func(interface{})) error {
-	if args, ok := g.(*Args); ok {
-		known := make(map[string]struct{}, len(f.d))
-		for _, item := range f.d {
-			known[item.name] = struct{}{}
-		}
+	known := make(map[string]struct{}, len(f.d))
+	for _, item := range f.d {
+		known[item.name] = struct{}{}
+	}
+	return f.callWith(g, known, cb)
+}
+
+func (f *Flags) callWith(g ArgGetter, allowed map[string]struct{}, cb func(interface{})) error {
+	if args, ok := g.(*Args); ok && allowed != nil {
 		for _, arg := range args.List() {
-			if _, exists := known[arg.Key]; !exists {
+			if _, exists := allowed[arg.Key]; !exists {
 				return fmt.Errorf("unknown flag --%s", arg.Key)
 			}
 		}
@@ -222,10 +226,10 @@ func (f *Flags) Bool(name string, usage string) {
 				return false, nil
 			}
 			switch strings.ToLower(*val) {
+			case "", "true", "y", "yes", "1":
+				return true, nil
 			case "false", "n", "no", "0":
 				return false, nil
-			case "true", "y", "yes", "1":
-				return true, nil
 			default:
 				return nil, fmt.Errorf("--%s has invalid boolean value %q", name, *val)
 			}

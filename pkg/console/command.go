@@ -109,16 +109,19 @@ func (c *Command) Next(cmd string) CommandGetter {
 }
 
 func (c *Command) List() []CommandGetter {
-	return c.next
+	return append([]CommandGetter(nil), c.next...)
 }
 
 func (c *Command) Validate() error {
 	if len(c.name) == 0 && !c.IsRoot() {
 		return fmt.Errorf("command name is empty. use Setup(name, description)")
 	}
+	if c.execute == nil {
+		return nil
+	}
 	vRef := reflect.ValueOf(c.execute)
 	if vRef.Kind() != reflect.Func {
-		return nil
+		return fmt.Errorf("command [%s] ExecFunc must be a function", c.name)
 	}
 	count := c.flags.Count()
 	numIn := vRef.Type().NumIn()

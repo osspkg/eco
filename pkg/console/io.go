@@ -9,9 +9,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -54,9 +53,7 @@ func output(msg string, vars []string, def string) {
 }
 
 func ClearScreen() {
-	cmd := exec.Command("clear")
-	cmd.Stdout = os.Stdout
-	FatalIfErr(cmd.Run(), "failed to clear screen")
+	fmt.Print("\033[2J\033[H")
 }
 
 func IsInteractiveTerminal() bool {
@@ -65,36 +62,6 @@ func IsInteractiveTerminal() bool {
 		return false
 	}
 	return fileInfo.Mode()&os.ModeCharDevice != 0
-}
-
-func disableInputBuffering() {
-	fmt.Print(cursorHide)
-	FatalIfErr(errors.Wrap(
-		exec.Command("stty", "-F", "/dev/tty", "cbreak", "min", "1").Run(),
-		exec.Command("stty", "-F", "/dev/tty", "-echo").Run(),
-	), "failed to disable input buffering")
-}
-
-func enableInputBuffering() {
-	FatalIfErr(exec.Command("stty", "-F", "/dev/tty", "echo").Run(),
-		"failed to enable input buffering")
-	fmt.Print(cursorShow)
-}
-
-func getTerminalWidth() (int, int) {
-	cmd := exec.Command("stty", "-F", "/dev/tty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err != nil {
-		return 80, 24 // fallback
-	}
-	parts := strings.Fields(string(out))
-	if len(parts) < 2 {
-		return 80, 24
-	}
-	h, _ := strconv.Atoi(parts[0])
-	w, _ := strconv.Atoi(parts[1])
-	return w, h
 }
 
 type InteractiveMenu struct {
@@ -116,8 +83,17 @@ func (m InteractiveMenu) Run() {
 	}
 
 	ClearScreen()
-	disableInputBuffering()
-	defer enableInputBuffering()
+	if err := disableInputBuffering(); err != nil {
+		FatalIfErr(err, "failed to disable input buffering")
+	}
+
+	var restoreOnce sync.Once
+	restore := func() {
+		restoreOnce.Do(func() {
+			WarnIfErr(enableInputBuffering(), "failed to restore input buffering")
+		})
+	}
+	defer restore()
 
 	selected := make(map[int]bool, len(m.Items))
 	current := 0
@@ -199,7 +175,10 @@ func (m InteractiveMenu) Run() {
 
 		var buf [3]byte
 		_, err := os.Stdin.Read(buf[:])
-		FatalIfErr(err, "failed to read from stdin")
+		if err != nil {
+			restore()
+			FatalIfErr(err, "failed to read from stdin")
+		}
 
 		switch {
 		case buf[0] == 3 || buf[0] == 'q': // Ctrl+C
@@ -257,25 +236,23 @@ func Select(msg string, vars []string, def string) string {
 
 	output(msg, vars, def)
 
-	for {
-		if scan.Scan() {
-			r := scan.Text()
-			if len(r) == 0 {
-				return def
-			}
-			if len(vars) == 0 {
-				return r
-			}
-			for _, v := range vars {
-				if strings.EqualFold(v, r) {
-					return v
-				}
-			}
-			output("Bad answer! Try again", vars, def)
-			continue
+	for scan.Scan() {
+		r := scan.Text()
+		if len(r) == 0 {
+			return def
 		}
-		return def
+		if len(vars) == 0 {
+			return r
+		}
+		for _, v := range vars {
+			if strings.EqualFold(v, r) {
+				return v
+			}
+		}
+		output("Bad answer! Try again", vars, def)
 	}
+	WarnIfErr(scan.Err(), "failed to read input")
+	return def
 }
 
 func SelectBool(msg string, def bool) bool {
@@ -290,6 +267,10 @@ func SelectBool(msg string, def bool) bool {
 func writeWithColor(c, msg string, args []interface{}) {
 	if !strings.HasSuffix(msg, newLine) {
 		msg += newLine
+	}
+	if len(args) == 0 {
+		fmt.Print(c, msg, colorReset)
+		return
 	}
 	fmt.Printf(c+msg+colorReset, args...)
 }
@@ -330,25 +311,25 @@ func Debugf(msg string, args ...interface{}) {
 
 func FatalIfErr(err error, msg string, args ...interface{}) {
 	if err != nil {
-		Fatalf(errors.Wrapf(err, msg, args...).Error())
+		Fatalf("%s", errors.Wrapf(err, msg, args...).Error())
 	}
 }
 
 func FatalIfTrue(condition bool, msg string, args ...interface{}) {
 	if condition {
-		Fatalf(fmt.Sprintf(msg, args...))
+		Fatalf("%s", fmt.Sprintf(msg, args...))
 	}
 }
 
 func WarnIfErr(err error, msg string, args ...interface{}) {
 	if err != nil {
-		Warnf(errors.Wrapf(err, msg, args...).Error())
+		Warnf("%s", errors.Wrapf(err, msg, args...).Error())
 	}
 }
 
 func RawIfErr(err error, msg string, args ...interface{}) {
 	if err != nil {
-		Rawf(errors.Wrapf(err, msg, args...).Error())
+		Rawf("%s", errors.Wrapf(err, msg, args...).Error())
 	}
 }
 
