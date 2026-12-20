@@ -6,12 +6,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"go.osspkg.com/eco/pkg/console"
 )
+
+type contextKey struct{}
 
 func main() {
 	app := console.New("console-demo", "example CLI built with pkg/console")
@@ -21,8 +24,9 @@ func main() {
 		c.Flag(func(f console.FlagsSetter) {
 			f.Bool("verbose", "print debug information")
 		})
-		c.ExecFunc(func(verbose bool) {
+		c.ExecFunc(func(ctx context.Context, verbose bool) context.Context {
 			console.ShowDebug(verbose)
+			return context.WithValue(ctx, contextKey{}, "value from global")
 		})
 	}))
 
@@ -34,8 +38,8 @@ func main() {
 				f.StringVar("addr", ":8080", "listen address")
 				f.Bool("tls", "enable TLS")
 			})
-			c.ExecFunc(func(addr string, tls bool) {
-				console.Infof("starting server on %s (tls=%v)", addr, tls)
+			c.ExecFunc(func(ctx context.Context, addr string, tls bool) {
+				console.Infof("starting server on %s (tls=%v, context=%v)", addr, tls, ctx.Value(contextKey{}))
 				console.Debugf("debug mode is enabled")
 			})
 		}),
@@ -79,6 +83,16 @@ func main() {
 					})
 				}),
 			)
+		}),
+
+		// Command that stops gracefully on Ctrl+C / SIGTERM.
+		console.NewCommand(func(c console.CommandSetter) {
+			c.Setup("wait", "wait until interrupted")
+			c.ExecFunc(func(ctx context.Context) {
+				console.Infof("waiting for interrupt (Ctrl+C)...")
+				<-ctx.Done()
+				console.Infof("stopped: %v", ctx.Err())
+			})
 		}),
 
 		// Shell completion script: console-demo completion --shell bash.

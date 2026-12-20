@@ -142,6 +142,59 @@ c.ExecFunc(func(args []string, upper bool) {
 
 `ArgumentFunc` вызывается только для команд, у которых `ExecFunc` первым аргументом принимает `[]string`. Функция может вернуть изменённый срез аргументов. Если валидатор вернул ошибку, команда завершится с сообщением `command [name] validate arguments: ...`.
 
+## Контекст и отмена
+
+Каждое выполнение команды получает `context.Context`. `Exec()` создаёт контекст, который отменяется по `Ctrl+C` (`os.Interrupt`) и `SIGTERM`; для управляемой отмены из внешнего кода используйте `ExecContext(ctx)`:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+
+app.ExecContext(ctx)
+```
+
+`ExecFunc` может принимать контекст первым аргументом (перед `[]string` и флагами):
+
+```go
+c.ExecFunc(func(ctx context.Context, addr string) {
+	select {
+	case <-ctx.Done():
+		console.Infof("stopped: %v", ctx.Err())
+		return
+	case <-time.After(time.Second):
+		console.Infof("listening on %s", addr)
+	}
+})
+```
+
+Для передачи значений из `AddGlobal` в вызываемую команду глобальный `ExecFunc` может вернуть новый контекст:
+
+```go
+type contextKey struct{}
+
+app.AddGlobal(console.NewCommand(func(c console.CommandSetter) {
+	c.Setup("global", "")
+	c.Flag(func(f console.FlagsSetter) {
+		f.Bool("verbose", "debug mode")
+	})
+	c.ExecFunc(func(ctx context.Context, verbose bool) context.Context {
+		console.ShowDebug(verbose)
+		return context.WithValue(ctx, contextKey{}, "value")
+	})
+}))
+
+app.AddCommand(console.NewCommand(func(c console.CommandSetter) {
+	c.Setup("run", "run command")
+	c.ExecFunc(func(ctx context.Context) {
+		console.Infof("value: %v", ctx.Value(contextKey{}))
+	})
+}))
+```
+
+Глобальные команды выполняются по порядку; контекст, возвращённый каждой из них, передаётся следующей и итоговой команде. Если глобальный `ExecFunc` не принимает контекст или ничего не возвращает, используется текущий контекст. `ExecFunc` может возвращать только `context.Context` (или ничего).
+
+Порядок параметров `ExecFunc`: `context.Context` (необязательно), `[]string` (необязательно, требует `ArgumentFunc` или просто принимает позиционные аргументы), затем значения флагов в порядке их объявления.
+
 ## Справка
 
 При передаче `--help` (в любом месте после команды или на верхнем уровне) печатается справка: описание, `SYNOPSIS`, флаги (глобальные помечаются `[GLOBAL]`) и список команд с отступами. После вывода справки процесс завершается с кодом `0`.
@@ -238,5 +291,6 @@ source <(myapp completion --shell bash)
 ```bash
 go run ./examples/internal/console --help
 go run ./examples/internal/console serve --addr :9090 --tls
+go run ./examples/internal/console wait
 go run ./examples/internal/console completion --shell bash
 ```

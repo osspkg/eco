@@ -6,11 +6,16 @@
 package console
 
 import (
+	"context"
 	"os"
+	"os/signal"
 	"reflect"
+	"syscall"
 )
 
 const helpArg = "help"
+
+var contextType = reflect.TypeOf((*context.Context)(nil)).Elem()
 
 type Console struct {
 	name        string
@@ -57,7 +62,26 @@ func (c *Console) RootCommand(getter CommandGetter) {
 	c.root.AddCommand(next...)
 }
 
+// Exec executes the application with os.Args. The execution context is
+// cancelled on os.Interrupt or syscall.SIGTERM, allowing commands that accept
+// context.Context to finish gracefully.
 func (c *Console) Exec() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c.exec(ctx)
+}
+
+// ExecContext executes the application with os.Args using the provided parent
+// context. Cancellation of ctx is propagated to global and command ExecFuncs
+// that accept context.Context.
+func (c *Console) ExecContext(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.exec(ctx)
+}
+
+func (c *Console) exec(ctx context.Context) {
 	defer c.recover()
 	if len(os.Args) > 1 && os.Args[1] == "__complete" {
 		c.complete(os.Args[2:])
@@ -76,10 +100,10 @@ func (c *Console) Exec() {
 	rest := args.Next()[len(cur):]
 
 	for _, gc := range c.global {
-		c.run(gc, rest, args, allowed)
+		ctx = c.run(gc, rest, args, allowed, ctx)
 	}
 
-	c.run(cmd, rest, args, allowed)
+	c.run(cmd, rest, args, allowed, ctx)
 }
 
 func (c *Console) boolFlags() []string {
@@ -125,16 +149,26 @@ func (c *Console) build(args *Args) (CommandGetter, []string, bool) {
 	return command, words[:matched], args.Has(helpArg)
 }
 
-func (c *Console) run(command CommandGetter, a []string, args *Args, allowed map[string]struct{}) {
+func (c *Console) run(command CommandGetter, a []string, args *Args, allowed map[string]struct{}, ctx context.Context) context.Context {
 	rv := make([]reflect.Value, 0)
 
 	if command == nil || command.Call() == nil {
 		Fatalf("command not found (use --help for information)")
 	}
 
-	callRef := reflect.ValueOf(command.Call())
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
-	if callRef.Type().NumIn() > 0 && callRef.Type().In(0) == reflect.TypeOf([]string{}) {
+	callRef := reflect.ValueOf(command.Call())
+	callType := callRef.Type()
+
+	if callType.NumIn() > 0 && callType.In(0) == contextType {
+		rv = append(rv, reflect.ValueOf(ctx))
+	}
+
+	argIdx := len(rv)
+	if callType.NumIn() > argIdx && callType.In(argIdx) == reflect.TypeOf([]string{}) {
 		val, err := command.ArgCall(a)
 		if err != nil {
 			Fatalf("command [%s] validate arguments: %s", command.Name(), err.Error())
@@ -149,11 +183,16 @@ func (c *Console) run(command CommandGetter, a []string, args *Args, allowed map
 		Fatalf("command [%s] validate flags: %s", command.Name(), err.Error())
 	}
 
-	if callRef.Type().NumIn() != len(rv) {
+	if callType.NumIn() != len(rv) {
 		Fatalf("command [%s] Flags: fewer arguments declared than expected in ExecFunc", command.Name())
 	}
 
-	callRef.Call(rv)
+	out := callRef.Call(rv)
+	if len(out) == 1 && !out[0].IsNil() {
+		ctx = out[0].Interface().(context.Context)
+	}
+
+	return ctx
 }
 
 func callFlags(getter FlagsGetter, args *Args, allowed map[string]struct{}, cb func(interface{})) error {

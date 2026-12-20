@@ -124,15 +124,24 @@ func (c *Command) Validate() error {
 		return fmt.Errorf("command [%s] ExecFunc must be a function", c.name)
 	}
 	count := c.flags.Count()
-	numIn := vRef.Type().NumIn()
-	if numIn < count || numIn > count+1 {
+	fnType := vRef.Type()
+	numIn := fnType.NumIn()
+
+	idx := 0
+	if numIn > idx && fnType.In(idx) == contextType {
+		idx++
+	}
+	if numIn > idx && fnType.In(idx) == reflect.TypeOf([]string{}) {
+		idx++
+	}
+	if numIn != idx+count {
 		return fmt.Errorf("command [%s] Flags: fewer arguments declared than expected in ExecFunc", c.name)
 	}
-	if numIn == count+1 && vRef.Type().In(0) != reflect.TypeOf([]string{}) {
-		return fmt.Errorf("command [%s] first ExecFunc argument must be []string", c.name)
-	}
-	if vRef.Type().IsVariadic() {
+	if fnType.IsVariadic() {
 		return fmt.Errorf("command [%s] ExecFunc must not be variadic", c.name)
+	}
+	if numOut := fnType.NumOut(); numOut > 1 || (numOut == 1 && fnType.Out(0) != contextType) {
+		return fmt.Errorf("command [%s] ExecFunc must return nothing or context.Context", c.name)
 	}
 	return nil
 }
