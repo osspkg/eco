@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
+	"go.osspkg.com/eco/modules/web"
 	"go.osspkg.com/eco/pkg/mime"
-	"go.osspkg.com/goppy/v3/plugins/web"
 	"go.osspkg.com/syncing"
 )
 
