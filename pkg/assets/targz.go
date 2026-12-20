@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 )
 
 func (c *Cache) FromBase64TGZ(v string) error {
@@ -24,11 +25,16 @@ func (c *Cache) FromBase64TGZ(v string) error {
 	return c.FromTGZ(bytes.NewBuffer(b64))
 }
 
-func (c *Cache) FromTGZ(r io.Reader) error {
+func (c *Cache) FromTGZ(r io.Reader) (err error) {
 	gzf, err := gzip.NewReader(r)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if cerr := gzf.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	return c.FromTar(gzf)
 }
 
@@ -42,36 +48,43 @@ func (c *Cache) FromTar(r io.Reader) error {
 		if err != nil {
 			return err
 		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		name := path.Clean("/" + hdr.Name)
+		if name == "/" {
+			continue
+		}
 		b, err := io.ReadAll(tr)
 		if err != nil {
 			return err
 		}
-		c.Set(hdr.Name, b)
+		c.Set(name, b)
 	}
 	return nil
 }
 
 func (c *Cache) ToTGZ(w io.Writer) error {
 	gw := gzip.NewWriter(w)
-	err := c.ToTar(gw)
-	if err != nil {
+	if err := c.ToTar(gw); err != nil {
+		_ = gw.Close()
 		return err
 	}
-	if err = gw.Close(); err != nil {
-		return err
-	}
-	return nil
+	return gw.Close()
 }
 
-func (c *Cache) ToTar(w io.Writer) error {
+func (c *Cache) ToTar(w io.Writer) (err error) {
+	names, files := c.snapshot()
+
 	tw := tar.NewWriter(w)
-	defer tw.Close() //nolint:errcheck
+	defer func() {
+		if cerr := tw.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-
-	for _, name := range c.List() {
-		v, ok := c.files[name]
+	for _, name := range names {
+		v, ok := files[name]
 		if !ok {
 			return fmt.Errorf("file not found: %s", name)
 		}
@@ -80,18 +93,22 @@ func (c *Cache) ToTar(w io.Writer) error {
 			Mode: int64(os.ModePerm),
 			Size: int64(len(v)),
 		}
-		if err := tw.WriteHeader(hdr); err != nil {
+		if err = tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		if _, err := tw.Write(v); err != nil {
+		if _, err = tw.Write(v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Cache) ToBase64TGZ(w io.Writer) error {
+func (c *Cache) ToBase64TGZ(w io.Writer) (err error) {
 	wc := base64.NewEncoder(base64.StdEncoding, w)
-	defer wc.Close() //nolint:errcheck
+	defer func() {
+		if cerr := wc.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 	return c.ToTGZ(wc)
 }

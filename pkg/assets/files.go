@@ -7,6 +7,7 @@ package assets
 
 import (
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,13 +21,29 @@ var (
 	ErrUndefinedFormat = errors.New("undefined format")
 )
 
-func (c *Cache) fileCreate(filename string, call func(r io.Writer) error) error {
-	fi, err := os.Create(filename)
+func (c *Cache) fileCreate(filename string, call func(w io.Writer) error) error {
+	dir := filepath.Dir(filename)
+	tmp, err := os.CreateTemp(dir, ".assets-*")
 	if err != nil {
 		return err
 	}
-	defer fi.Close() //nolint:errcheck
-	return call(fi)
+	tmpName := tmp.Name()
+
+	if err = call(tmp); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err = os.Rename(tmpName, filename); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+
+	return nil
 }
 
 func (c *Cache) fileOpen(filename string, call func(r io.Reader) error) error {
@@ -39,13 +56,14 @@ func (c *Cache) fileOpen(filename string, call func(r io.Reader) error) error {
 }
 
 func (c *Cache) FromFile(filename string) error {
-	switch true {
-	case strings.HasSuffix(filename, ".tar.gz"):
+	name := strings.ToLower(filename)
+	switch {
+	case strings.HasSuffix(name, ".tar.gz"):
 		return c.fileOpen(filename, func(v io.Reader) error {
 			return c.FromTGZ(v)
 		})
 
-	case strings.HasSuffix(filename, ".tar"):
+	case strings.HasSuffix(name, ".tar"):
 		return c.fileOpen(filename, func(v io.Reader) error {
 			return c.FromTar(v)
 		})
@@ -61,31 +79,44 @@ func (c *Cache) FromDir(dir string) error {
 	} else {
 		return err
 	}
-	return filepath.Walk(dir, func(path string, info os.FileInfo, _ error) error {
-		if info.IsDir() {
-			return nil
-		}
-		if strings.HasSuffix(path, FileSuffix) {
-			return nil
-		}
-		if b, err := os.ReadFile(path); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+
+	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
 			return err
-		} else {
-			path = strings.TrimPrefix(path, dir)
-			c.Set(path, b)
 		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		if strings.HasSuffix(name, FileSuffix) {
+			return nil
+		}
+
+		b, err := root.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		c.Set("/"+name, b)
 		return nil
 	})
 }
 
 func (c *Cache) ToFile(filename string) error {
+	name := strings.ToLower(filename)
 	switch {
-	case strings.HasSuffix(filename, ".tar.gz"):
+	case strings.HasSuffix(name, ".tar.gz"):
 		return c.fileCreate(filename, func(w io.Writer) error {
 			return c.ToTGZ(w)
 		})
 
-	case strings.HasSuffix(filename, ".tar"):
+	case strings.HasSuffix(name, ".tar"):
 		return c.fileCreate(filename, func(w io.Writer) error {
 			return c.ToTar(w)
 		})

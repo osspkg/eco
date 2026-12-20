@@ -6,6 +6,7 @@
 package assets
 
 import (
+	"bytes"
 	"net/http"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"go.osspkg.com/eco/pkg/mime"
 	"go.osspkg.com/goppy/v3/plugins/web"
+	"go.osspkg.com/syncing"
 )
 
 type Reader interface {
@@ -24,43 +26,41 @@ type Reader interface {
 
 // Cache model
 type Cache struct {
-	files map[string][]byte
-	mux   sync.RWMutex
+	once  sync.Once
+	files *syncing.Map[string, []byte]
+}
+
+func (c *Cache) init() *syncing.Map[string, []byte] {
+	c.once.Do(func() {
+		c.files = syncing.NewMap[string, []byte](0)
+	})
+	return c.files
 }
 
 // New init cache
 func New() *Cache {
 	c := &Cache{}
-	c.Reset()
+	c.init()
 	return c
 }
 
 // Reset clean cache
 func (c *Cache) Reset() {
-	c.mux.Lock()
-	defer c.mux.Unlock()
-
-	c.files = make(map[string][]byte)
+	c.init().Reset()
 }
 
 // Set setting data to cache
 func (c *Cache) Set(filename string, v []byte) {
-	c.mux.Lock()
-	defer c.mux.Unlock()
-
-	c.files[filename] = v
+	c.init().Set(filename, bytes.Clone(v))
 }
 
 // Get getting file by name
 func (c *Cache) Get(filename string) ([]byte, string) {
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-
-	b, ok := c.files[filename]
+	b, ok := c.init().Get(filename)
 	if !ok {
 		return nil, ""
 	}
-	return b, mime.DetectByExt(filename)
+	return bytes.Clone(b), mime.DetectByExt(filename)
 }
 
 func (c *Cache) ResponseWrite(w http.ResponseWriter, filename string) error {
@@ -83,13 +83,24 @@ type WebHandlerConfig struct {
 }
 
 func (c *Cache) WebHandler(whc WebHandlerConfig) func(ctx web.Ctx) {
-	list := make([]string, 0, len(whc.ReplacePrefix)*2)
-	for from, to := range whc.ReplacePrefix {
-		list = append(list, from, to)
+	prefixes := make([]string, 0, len(whc.ReplacePrefix))
+	for from := range whc.ReplacePrefix {
+		prefixes = append(prefixes, from)
+	}
+	sort.Slice(prefixes, func(i, j int) bool {
+		if len(prefixes[i]) != len(prefixes[j]) {
+			return len(prefixes[i]) > len(prefixes[j])
+		}
+		return prefixes[i] < prefixes[j]
+	})
+
+	list := make([]string, 0, len(prefixes)*2)
+	for _, from := range prefixes {
+		list = append(list, from, whc.ReplacePrefix[from])
 	}
 	repl := strings.NewReplacer(list...)
 	return func(ctx web.Ctx) {
-		filepath := ctx.Request().RequestURI
+		filepath := ctx.Request().URL.Path
 
 		switch filepath {
 		case "", "/":
@@ -118,15 +129,23 @@ func (c *Cache) WebHandler(whc WebHandlerConfig) func(ctx web.Ctx) {
 
 // List getting all files list
 func (c *Cache) List() []string {
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-
-	result := make([]string, 0, len(c.files))
-	for name := range c.files {
-		result = append(result, name)
-	}
+	result := c.init().Keys()
 
 	sort.Strings(result)
 
 	return result
+}
+
+func (c *Cache) snapshot() ([]string, map[string][]byte) {
+	filesMap := c.init()
+	names := make([]string, 0, filesMap.Size())
+	files := make(map[string][]byte, filesMap.Size())
+
+	for name, data := range filesMap.Yield() {
+		names = append(names, name)
+		files[name] = data
+	}
+	sort.Strings(names)
+
+	return names, files
 }
