@@ -60,7 +60,7 @@ func (c *Cache) Get(filename string) ([]byte, string) {
 	if !ok {
 		return nil, ""
 	}
-	return b, mime.DetectByFilename(filename)
+	return b, mime.DetectByExt(filename)
 }
 
 func (c *Cache) ResponseWrite(w http.ResponseWriter, filename string) error {

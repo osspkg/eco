@@ -7,15 +7,15 @@ package xc
 
 import "context"
 
-func GetValue[T any](ctx context.Context, key any) (value T, ok bool) {
+func Get[K, V any](ctx context.Context, key K) (value V, ok bool) {
 	v := ctx.Value(key)
 	if v == nil {
 		return
 	}
-	value, ok = v.(T)
+	value, ok = v.(V)
 	return
 }
 
-func SetValue[T any](ctx context.Context, key T, value any) context.Context {
+func Set[K, V any](ctx context.Context, key K, value V) context.Context {
 	return context.WithValue(ctx, key, value)
 }

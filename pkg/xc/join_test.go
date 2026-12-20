@@ -29,12 +29,14 @@ func TestUnit_Join(t *testing.T) {
 	}
 
 	cancel()
-	<-time.After(time.Second)
-
 	select {
 	case <-c.Done():
-	default:
+	case <-time.After(time.Second):
 		t.Fatalf("<-c.Done() it shouldn't block")
+	}
+
+	if err := c.Err(); err != context.Canceled {
+		t.Fatalf("c.Err() = %v want %v", err, context.Canceled)
 	}
 
 	if got, want := fmt.Sprint(c), "xc.Join"; got != want {
@@ -43,8 +45,11 @@ func TestUnit_Join(t *testing.T) {
 }
 
 func TestUnit_JoinTimeout(t *testing.T) {
-	ct, _ := context.WithTimeout(context.Background(), 1*time.Second) //nolint: govet
-	c, _ := Join(context.Background(), context.Background(), ct)      //nolint: govet
+	ct, cancelTimeout := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancelTimeout()
+
+	c, cancel := Join(context.Background(), context.Background(), ct)
+	defer cancel()
 	if c == nil {
 		t.Fatalf("xc.Join returned nil")
 	}
@@ -59,12 +64,14 @@ func TestUnit_JoinTimeout(t *testing.T) {
 		t.Fatalf("c.Deadline() == should has deadline")
 	}
 
-	<-c.Done()
-
 	select {
 	case <-c.Done():
-	default:
+	case <-time.After(time.Second):
 		t.Fatalf("<-c.Done() it shouldn't block")
+	}
+
+	if err := c.Err(); err != context.DeadlineExceeded {
+		t.Fatalf("c.Err() = %v want %v", err, context.DeadlineExceeded)
 	}
 
 	if got, want := fmt.Sprint(c), "xc.Join"; got != want {
@@ -74,24 +81,42 @@ func TestUnit_JoinTimeout(t *testing.T) {
 
 func TestUnit_JoinValue(t *testing.T) {
 	c, cncl := Join(
-		SetValue(context.TODO(), "a", 123),
-		SetValue(context.TODO(), "b", 321),
+		Set(context.TODO(), "a", 123),
+		Set(context.TODO(), "b", 321),
 	)
 	defer cncl()
 	if c == nil {
 		t.Fatalf("xc.Join returned nil")
 	}
 
-	if v, ok := GetValue[int](c, "a"); !ok || v != 123 {
+	if v, ok := Get[int](c, "a"); !ok || v != 123 {
 		t.Fatalf("<-c.Value() should have value")
 	}
-	if v, ok := GetValue[int](c, "b"); !ok || v != 321 {
+	if v, ok := Get[int](c, "b"); !ok || v != 321 {
 		t.Fatalf("<-c.Value() should have value")
 	}
-	if _, ok := GetValue[int](c, "c"); ok {
+	if _, ok := Get[int](c, "c"); ok {
 		t.Fatalf("<-c.Value() should have not value")
 	}
-	if _, ok := GetValue[string](c, "a"); ok {
+	if _, ok := Get[string](c, "a"); ok {
 		t.Fatalf("<-c.Value() should have not value")
+	}
+}
+
+func TestUnit_JoinNilAndPreCanceled(t *testing.T) {
+	p, cancelParent := context.WithCancel(context.Background())
+	cancelParent()
+
+	c, cancel := Join(nil, p)
+	defer cancel()
+
+	select {
+	case <-c.Done():
+	default:
+		t.Fatalf("<-c.Done() it shouldn't block")
+	}
+
+	if err := c.Err(); err != context.Canceled {
+		t.Fatalf("c.Err() = %v want %v", err, context.Canceled)
 	}
 }

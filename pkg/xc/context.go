@@ -29,6 +29,9 @@ func New() Context {
 }
 
 func NewContext(c cc.Context) Context {
+	if c == nil {
+		c = cc.Background()
+	}
 	ctx, cancel := cc.WithCancel(c)
 	return &_ctx{
 		ctx:    ctx,

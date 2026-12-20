@@ -7,8 +7,6 @@ package xc
 
 import (
 	"context"
-	"errors"
-	"reflect"
 	"time"
 )
 
@@ -41,11 +39,8 @@ func (j joinedCtx) Done() <-chan struct{} {
 	return j.main.Done()
 }
 
-func (j joinedCtx) Err() (err error) {
-	for _, ctx := range j.multi {
-		err = errors.Join(err, ctx.Err())
-	}
-	return
+func (j joinedCtx) Err() error {
+	return context.Cause(j.main)
 }
 
 func (j joinedCtx) Value(key any) any {
@@ -62,39 +57,41 @@ func (joinedCtx) String() string {
 }
 
 func Join(multi ...context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(context.Background())
-	if len(multi) == 0 {
-		return ctx, cancel
+	ctx, cancel := context.WithCancelCause(context.Background())
+
+	children := make([]context.Context, 0, len(multi))
+	stops := make([]func() bool, 0, len(multi))
+
+	for _, c := range multi {
+		if c == nil {
+			continue
+		}
+
+		children = append(children, c)
+
+		if err := c.Err(); err != nil {
+			cancel(err)
+			continue
+		}
+
+		stops = append(stops, context.AfterFunc(c, func() {
+			cancel(c.Err())
+		}))
 	}
 
-	multi = append(multi, ctx)
+	if len(children) == 0 {
+		return ctx, func() { cancel(nil) }
+	}
 
-	jCtx := joinedCtx{
+	c := joinedCtx{
 		main:  ctx,
-		multi: multi,
+		multi: children,
 	}
 
-	startC := make(chan struct{}, 1)
-
-	go func() {
-		cases := make([]reflect.SelectCase, 0, len(multi))
-		for _, vv := range multi {
-			cases = append(cases, reflect.SelectCase{
-				Dir:  reflect.SelectRecv,
-				Chan: reflect.ValueOf(vv.Done()),
-			})
+	return c, func() {
+		for _, stop := range stops {
+			stop()
 		}
-
-		close(startC)
-
-		chosen, _, _ := reflect.Select(cases)
-		switch chosen {
-		default:
-			cancel()
-		}
-	}()
-
-	<-startC
-
-	return jCtx, cancel
+		cancel(nil)
+	}
 }
