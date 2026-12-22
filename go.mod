@@ -16,6 +16,7 @@ require (
 	go.osspkg.com/random v0.5.1
 	go.osspkg.com/routine v0.4.1
 	go.osspkg.com/syncing v0.5.1
+	go.osspkg.com/unic v1.0.2
 	golang.org/x/crypto v0.62.0
 )
 

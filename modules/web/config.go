@@ -17,18 +17,18 @@ import (
 
 // ConfigGroup config to initialize HTTP service
 type ConfigGroup struct {
-	HTTP []Config `yaml:"http"`
+	HTTP []Config `yaml:"http" unic:"http,desc='HTTP servers'"`
 }
 
 type Config struct {
-	Tag             string             `yaml:"tag"`
-	Addr            string             `yaml:"addr"`
-	Network         string             `yaml:"network,omitempty"`
-	ReadTimeout     time.Duration      `yaml:"read_timeout,omitempty"`
-	WriteTimeout    time.Duration      `yaml:"write_timeout,omitempty"`
-	IdleTimeout     time.Duration      `yaml:"idle_timeout,omitempty"`
-	ShutdownTimeout time.Duration      `yaml:"shutdown_timeout,omitempty"`
-	Tls             *cert.ServerConfig `yaml:"tls,omitempty"`
+	Tag             string             `yaml:"tag" unic:"tag,desc='Unique server tag'"`
+	Addr            string             `yaml:"addr" unic:"addr,desc='Listen address'"`
+	Network         string             `yaml:"network,omitempty" unic:"network,omitempty,desc='Network type (tcp, unix)'"`
+	ReadTimeout     time.Duration      `yaml:"read_timeout,omitempty" unic:"read_timeout,omitempty,desc='Read timeout in nanoseconds'"`
+	WriteTimeout    time.Duration      `yaml:"write_timeout,omitempty" unic:"write_timeout,omitempty,desc='Write timeout in nanoseconds'"`
+	IdleTimeout     time.Duration      `yaml:"idle_timeout,omitempty" unic:"idle_timeout,omitempty,desc='Idle timeout in nanoseconds'"`
+	ShutdownTimeout time.Duration      `yaml:"shutdown_timeout,omitempty" unic:"shutdown_timeout,omitempty,desc='Shutdown timeout in nanoseconds'"`
+	Tls             *cert.ServerConfig `yaml:"tls,omitempty" unic:"tls,omitempty,desc='TLS configuration'"`
 }
 
 func (v *ConfigGroup) Default() {
